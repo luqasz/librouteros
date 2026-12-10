@@ -385,18 +385,18 @@ class FilteringFake:
         return iter([])
 
     def path(self, *path):
-        return Path(path="", api=self).join(*path)
+        return Path(path="", api=self).join(*path)  # ty: ignore[invalid-argument-type]
 
 
 def test_file_contents_returns_value():
     fake = FilteringFake({"/file/print": [{".id": "*1", "name": "a.rsc", "contents": "hello"}]})
-    assert Config(api=fake)._file_contents("a.rsc") == "hello"
+    assert Config(api=fake)._file_contents("a.rsc") == "hello"  # ty: ignore[invalid-argument-type]
 
 
 def test_file_contents_missing_raises():
     fake = FilteringFake({"/file/print": []})
     with pytest.raises(FileNotFoundError):
-        Config(api=fake)._file_contents("missing.rsc")
+        Config(api=fake)._file_contents("missing.rsc")  # ty: ignore[invalid-argument-type]
 
 
 def test_file_contents_large_file_reads_in_chunks():
@@ -406,7 +406,7 @@ def test_file_contents_large_file_reads_in_chunks():
         {"/file/print": [{".id": "*1", "name": "big.rsc", "size": len(big)}]},  # no 'contents'
         blobs={"big.rsc": big},
     )
-    assert Config(api=fake)._file_contents("big.rsc") == big
+    assert Config(api=fake)._file_contents("big.rsc") == big  # ty: ignore[invalid-argument-type]
 
 
 def test_file_contents_large_file_pre_7_13_raises():
@@ -416,7 +416,7 @@ def test_file_contents_large_file_pre_7_13_raises():
         version="7.12.0",
     )
     with pytest.raises(NotImplementedError, match=r"7\.13"):
-        Config(api=fake)._file_contents("big.rsc")
+        Config(api=fake)._file_contents("big.rsc")  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize(
@@ -442,7 +442,7 @@ def test_file_contents_large_file_on_testing_build():
         blobs={"big.rsc": big},
         version="7.16rc1 (testing)",
     )
-    assert Config(api=fake)._file_contents("big.rsc") == big
+    assert Config(api=fake)._file_contents("big.rsc") == big  # ty: ignore[invalid-argument-type]
 
 
 def test_file_read_advances_by_bytes_not_str_length():
@@ -462,26 +462,26 @@ def test_file_read_advances_by_bytes_not_str_length():
 
     size = _READ_CHUNK * 3 + 100
     fake = ByteOffsetFake(size)
-    Config(api=fake)._file_read("big.rsc", size)
+    Config(api=fake)._file_read("big.rsc", size)  # ty: ignore[invalid-argument-type]
     assert fake.offsets == list(range(0, size, _READ_CHUNK))
 
 
 def test_backup_exists():
     present = FilteringFake({"/file/print": [{".id": "*1", "name": "snap.backup"}]})
     absent = FilteringFake({"/file/print": []})
-    assert Config(api=present).backup_exists("snap") is True
-    assert Config(api=absent).backup_exists("snap") is False
+    assert Config(api=present).backup_exists("snap") is True  # ty: ignore[invalid-argument-type]
+    assert Config(api=absent).backup_exists("snap") is False  # ty: ignore[invalid-argument-type]
 
 
 def test_file_remove_removes_by_id():
     fake = FilteringFake({"/file/print": [{".id": "*7", "name": "a.rsc"}]})
-    Config(api=fake)._file_remove("a.rsc")
+    Config(api=fake)._file_remove("a.rsc")  # ty: ignore[invalid-argument-type]
     assert fake.removed == [{".id": "*7"}]
 
 
 def test_file_remove_absent_is_noop():
     fake = FilteringFake({"/file/print": []})
-    Config(api=fake)._file_remove("a.rsc")
+    Config(api=fake)._file_remove("a.rsc")  # ty: ignore[invalid-argument-type]
     assert fake.removed == []
 
 
@@ -490,21 +490,21 @@ def test_rollback_pending_matches_our_job():
         {"/system/scheduler/print": [{".id": "*1", "name": ROLLBACK_NAME, "comment": ROLLBACK_COMMENT}]}
     )
     absent = FilteringFake({"/system/scheduler/print": []})
-    assert Config(api=present).rollback_pending() is True
-    assert Config(api=absent).rollback_pending() is False
+    assert Config(api=present).rollback_pending() is True  # ty: ignore[invalid-argument-type]
+    assert Config(api=absent).rollback_pending() is False  # ty: ignore[invalid-argument-type]
 
 
 def test_rollback_pending_ignores_foreign_job_with_same_name():
     # A user scheduler that happens to share the reserved name is not ours.
     foreign = FilteringFake({"/system/scheduler/print": [{".id": "*1", "name": ROLLBACK_NAME, "comment": "user job"}]})
-    assert Config(api=foreign).rollback_pending() is False
+    assert Config(api=foreign).rollback_pending() is False  # ty: ignore[invalid-argument-type]
 
 
 def test_has_flash_detection():
     withflash = FilteringFake({"/file/print": [{".id": "*1", "name": "flash", "type": "directory"}]})
     without = FilteringFake({"/file/print": []})
-    assert Config(api=withflash)._persistent_path("x.rsc") == "flash/x.rsc"
-    assert Config(api=without)._persistent_path("x.rsc") == "x.rsc"
+    assert Config(api=withflash)._persistent_path("x.rsc") == "flash/x.rsc"  # ty: ignore[invalid-argument-type]
+    assert Config(api=without)._persistent_path("x.rsc") == "x.rsc"  # ty: ignore[invalid-argument-type]
 
 
 # --------------------------------------------------------------------------- #
