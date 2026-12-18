@@ -1,4 +1,6 @@
 import socket
+import ssl
+import time
 from os import (
     devnull,
 )
@@ -66,6 +68,9 @@ def setup_qemu_disk(version):
 
 def setup_qemu_vm(disk_image):
     port = randint(49152, 65535)
+    ssl_port = randint(49152, 65535)
+    while ssl_port == port:
+        ssl_port = randint(49152, 65535)
     cmd = [
         "qemu-system-x86_64",
         "-m",
@@ -75,7 +80,7 @@ def setup_qemu_vm(disk_image):
         "-hda",
         disk_image.name,
         "-net",
-        f"user,hostfwd=tcp::{port}-:8728",
+        f"user,hostfwd=tcp::{port}-:8728,hostfwd=tcp::{ssl_port}-:8729",
         "-net",
         "nic,model=virtio",
         "-cpu",
@@ -86,7 +91,7 @@ def setup_qemu_vm(disk_image):
     proc = Popen(cmd, stdout=DEV_NULL, stderr=PIPE, close_fds=True)
     if proc.poll() is not None and proc.poll() != 0:
         raise pytest.fail(f"Failed to execute qemu {proc.stderr}")
-    return port, proc
+    return port, ssl_port, proc
 
 
 @pytest.fixture(params=ROUTEROS_VMS.keys())
@@ -97,7 +102,7 @@ def routeros_vm(request):
     version = request.param
     host = "localhost"
     image = setup_qemu_disk(version)
-    port, proc = setup_qemu_vm(image)
+    port, ssl_port, proc = setup_qemu_vm(image)
     request.addfinalizer(proc.kill)
     request.addfinalizer(image.close)  # noqa PT021
     for attempt in stamina.retry_context(
@@ -119,6 +124,8 @@ def routeros_vm(request):
             "password": ROUTEROS_VMS[version]["password"],
         }
 
+    params.ssl_port = ssl_port
+
     return params
 
 
@@ -138,3 +145,84 @@ async def routeros_api_async(request, routeros_vm):
     except ConnectionResetError as e:
         pytest.skip(f"Skipped due to {e}")
     return api
+
+
+def ssl_context() -> ssl.SSLContext:
+    """Accept the self-signed certificate generated on the device."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+@pytest.fixture()
+def routeros_api_ssl_certificate(routeros_api_sync):
+    """
+    Ensure the api-ssl service has a self-signed certificate assigned.
+
+    TLS is only tested on RouterOS 7.x. RouterOS 6 is skipped for two
+    reasons: it has no certificate templates, so a certificate cannot be
+    provisioned through the API, and its TLS implementation predates
+    TLS 1.2, which is the minimum protocol version modern Python defaults
+    to.
+    """
+    api = routeros_api_sync
+    version = str(next(iter(api("/system/resource/print")))["version"])
+    if int(version.split(".", 1)[0]) < 7:
+        pytest.skip("TLS tests require RouterOS 7 (no certificate templates, legacy TLS)")
+
+    name = "librouteros-test"
+    template_id = next(
+        iter(
+            api(
+                "/certificate/add",
+                name=name,
+                **{"common-name": "localhost", "days-valid": 3650, "key-size": "2048"},
+            )
+        )
+    )["ret"]
+    tuple(api("/certificate/sign", **{".id": template_id}))
+    for _ in range(120):
+        if any(
+            row.get("name") == name and row.get("invalid-after")
+            for row in api("/certificate/print", **{".proplist": "name,invalid-after"})
+        ):
+            break
+        time.sleep(0.5)
+    else:
+        pytest.fail("certificate was not signed")
+    tuple(api("/ip/service/set", numbers="api-ssl", certificate=name))
+
+
+@pytest.fixture()
+def routeros_ssl_port(routeros_vm):
+    """Host port forwarded to the VM's api-ssl service (8729)."""
+    return routeros_vm.ssl_port
+
+
+@pytest.fixture()
+def routeros_api_ssl_sync(routeros_vm, routeros_ssl_port, routeros_api_ssl_certificate):
+    params = routeros_vm("sync")
+    return connect(
+        host=params["host"],
+        port=routeros_ssl_port,
+        username=params["username"],
+        password=params["password"],
+        login_method=params["login_method"],
+        timeout=params["timeout"],
+        ssl_wrapper=ssl_context().wrap_socket,
+    )
+
+
+@pytest_asyncio.fixture()
+async def routeros_api_ssl_async(routeros_vm, routeros_ssl_port, routeros_api_ssl_certificate):
+    params = routeros_vm("async")
+    return await async_connect(
+        host=params["host"],
+        port=routeros_ssl_port,
+        username=params["username"],
+        password=params["password"],
+        login_method=params["login_method"],
+        timeout=params["timeout"],
+        ssl_wrapper=ssl_context(),
+    )
