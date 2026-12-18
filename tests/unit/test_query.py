@@ -37,11 +37,11 @@ class Test_Query:
         assert self.async_query.where() == self.async_query
 
     def test_where_chains_from_args(self):
-        self.query.where((1, 2, 3), (4, 5))
-        assert self.query.query == (1, 2, 3, 4, 5)
+        self.query.where(("one", "two"), ("three",))
+        assert self.query.query == ("one", "two", "three")
 
-        self.async_query.where((1, 2, 3), (4, 5))
-        assert self.async_query.query == (1, 2, 3, 4, 5)
+        self.async_query.where(("one", "two"), ("three",))
+        assert self.async_query.query == ("one", "two", "three")
 
     @patch("librouteros.query.iter")
     def test_iter_with_proplist(self, iter_mock):
@@ -140,20 +140,36 @@ class Test_Key:
 def test_And():
     assert tuple(
         And(
-            (1,),
-            (2,),
-            (3,),
-            (4,),
+            ("one",),
+            ("two",),
+            ("three",),
+            ("four",),
         )
-    ) == (1, 2, 3, 4, "?#&", "?#&", "?#&")
+    ) == (
+        "one",
+        "two",
+        "three",
+        "four",
+        "?#&",
+        "?#&",
+        "?#&",
+    )
 
 
 def test_Or():
     assert tuple(
         Or(
-            (1,),
-            (2,),
-            (3,),
-            (4,),
+            ("one",),
+            ("two",),
+            ("three",),
+            ("four",),
         )
-    ) == (1, 2, 3, 4, "?#|", "?#|", "?#|")
+    ) == (
+        "one",
+        "two",
+        "three",
+        "four",
+        "?#|",
+        "?#|",
+        "?#|",
+    )
