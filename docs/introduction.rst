@@ -8,6 +8,7 @@ Features
 * Python type casting
 * Key and values stored in dictionary
 * Source address, port specification
+* Pre-connected sockets (e.g. SSH tunneling)
 * TLS/SSL socket encryption
 * Logging support
 
