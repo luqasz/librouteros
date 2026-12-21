@@ -74,6 +74,56 @@ For async version, just pass `ssl.SSLContext` instance.
         port=8729
         )
 
+Pre-connected socket
+--------------------
+
+Both ``connect`` and ``async_connect`` accept a ``sock`` parameter. When given,
+the library uses this already-connected socket instead of opening a new
+connection. The ``host``, ``port`` and ``saddr`` parameters are then ignored.
+
+This is useful for connecting through proxies or tunnels, e.g. with
+`ssh -W <https://man.openbsd.org/ssh#W>`_:
+
+.. code-block:: python
+
+    import socket
+    from subprocess import Popen, DEVNULL
+
+    from librouteros import connect
+
+    # Create a tunnel: ssh's stdio is relayed to the router.
+    parent, child = socket.socketpair()
+    proc = Popen(
+        ['ssh', '-o', 'BatchMode=yes', '-W', 'router.address.com:8728', 'bastion'],
+        stdin=child,
+        stdout=child,
+        stderr=DEVNULL,
+        )
+    child.close()
+
+    api = connect(
+        username='admin',
+        password='abc',
+        host='router.address.com',
+        sock=parent,
+        )
+
+For async version, use ``async_connect`` with the same ``sock`` parameter.
+
+.. note::
+
+    For sync connections, ``timeout`` is applied to the provided socket,
+    including the TLS handshake when ``ssl_wrapper`` is used. For async
+    connections, ``timeout`` covers the TLS handshake and all subsequent
+    operations. The socket is set to non-blocking mode when passed to
+    ``async_connect``.
+
+    ``ssl_wrapper`` is still applied to a provided socket, so TLS can be
+    negotiated end-to-end through a tunnel.
+
+    The caller is responsible for terminating the relay process when the
+    connection is no longer needed.
+
 Auth methods
 ------------
 
