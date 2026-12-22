@@ -32,6 +32,7 @@ class ConnectKwargs(TypedDict, total=False):
     encoding: str
     ssl_wrapper: Callable[[socket], socket] | None
     login_method: Callable[[Api, str, str], None]
+    sock: socket | None
 
 
 class AsyncConnectKwargs(TypedDict, total=False):
@@ -42,6 +43,7 @@ class AsyncConnectKwargs(TypedDict, total=False):
     encoding: str
     ssl_wrapper: SSLContext | None
     login_method: Callable[[AsyncApi, str, str], Awaitable[None]]
+    sock: socket | None
 
 
 DEFAULTS: ConnectKwargs = {
@@ -77,6 +79,7 @@ def connect(
     encoding: str = DEFAULTS["encoding"],
     ssl_wrapper: Callable[[socket], socket] | None = DEFAULTS["ssl_wrapper"],
     login_method: Callable[[Api, str, str], None] = DEFAULTS["login_method"],
+    sock: socket | None = None,
 ) -> Api:
     """
     Connect and login to routeros device.
@@ -92,9 +95,11 @@ def connect(
     :param encoding: String encoding to use.
     :param ssl_wrapper: Callable (e.g. ssl.SSLContext.wrap_socket()) to wrap socket with.
     :param login_method: Callable with login method.
+    :param sock: Pre-connected socket. When given, host, port and saddr are ignored.
+        The timeout is applied to the socket.
     """
     transport: SocketTransport = create_transport(
-        host=host, port=port, saddr=saddr, timeout=timeout, ssl_wrapper=ssl_wrapper
+        host=host, port=port, saddr=saddr, timeout=timeout, ssl_wrapper=ssl_wrapper, sock=sock
     )
     protocol: ApiProtocol = ApiProtocol(transport=transport, encoding=encoding)
     api: Api = subclass(protocol=protocol)
@@ -121,6 +126,7 @@ async def async_connect(
     encoding: str = ASYNC_DEFAULTS["encoding"],
     ssl_wrapper: SSLContext | None = ASYNC_DEFAULTS["ssl_wrapper"],
     login_method: Callable[[AsyncApi, str, str], Awaitable[None]] = ASYNC_DEFAULTS["login_method"],
+    sock: socket | None = None,
 ) -> AsyncApi:
     """
     Connect and login to routeros device.
@@ -136,9 +142,11 @@ async def async_connect(
     :param encoding: String encoding to use.
     :param ssl_wrapper: ssl.SSLContext instance to wrap socket with.
     :param login_method: Coroutine with login method.
+    :param sock: Pre-connected socket. When given, host, port and saddr are ignored.
+        The timeout still applies to the TLS handshake and subsequent operations.
     """
     transport: AsyncSocketTransport = await async_create_transport(
-        host=host, port=port, saddr=saddr, timeout=timeout, ssl_wrapper=ssl_wrapper
+        host=host, port=port, saddr=saddr, timeout=timeout, ssl_wrapper=ssl_wrapper, sock=sock
     )
     protocol: AsyncApiProtocol = AsyncApiProtocol(transport=transport, encoding=encoding, timeout=timeout)
     api: AsyncApi = subclass(protocol=protocol)
@@ -160,12 +168,16 @@ def create_transport(
     saddr: str | None,
     timeout: float,
     ssl_wrapper: Callable[[socket], socket] | None = None,
+    sock: socket | None = None,
 ) -> SocketTransport:
-    sock: socket = create_connection(
-        (host, port),
-        timeout=timeout,
-        source_address=(saddr, 0) if saddr is not None else None,
-    )
+    if sock is None:
+        sock = create_connection(
+            (host, port),
+            timeout=timeout,
+            source_address=(saddr, 0) if saddr is not None else None,
+        )
+    else:
+        sock.settimeout(timeout)
     if ssl_wrapper:
         sock = ssl_wrapper(sock)
     return SocketTransport(sock=sock)
@@ -178,14 +190,26 @@ async def async_create_transport(
     saddr: str | None,
     timeout: float,
     ssl_wrapper: SSLContext | None = None,
+    sock: socket | None = None,
 ) -> AsyncSocketTransport:
-    reader, writer = await asyncio.wait_for(
-        asyncio.open_connection(
-            host=host,
-            port=port,
-            ssl=ssl_wrapper,
-            local_addr=(saddr, 0) if saddr is not None else None,
-        ),
-        timeout=timeout,
-    )
+    if sock is None:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                host=host,
+                port=port,
+                ssl=ssl_wrapper,
+                local_addr=(saddr, 0) if saddr is not None else None,
+            ),
+            timeout=timeout,
+        )
+    else:
+        sock.setblocking(False)
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                sock=sock,
+                ssl=ssl_wrapper,
+                server_hostname=host if ssl_wrapper else None,
+            ),
+            timeout=timeout,
+        )
     return AsyncSocketTransport(reader=reader, writer=writer)
