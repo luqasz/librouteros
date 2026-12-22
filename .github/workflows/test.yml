@@ -98,15 +98,16 @@ jobs:
         run: sudo apt-get update
 
       - name: Install packages
-        run: >
-          sudo apt-get install -y --no-install-recommends --no-install-suggests
-          qemu-system-x86
-          qemu-utils
-          netcat-openbsd
+        run: |
+          sudo apt-get install -y --no-install-recommends --no-install-suggests \
+            qemu-system-x86 qemu-utils netcat-openbsd
+          # Ensure `nc` is OpenBSD netcat (-N), not netcat-traditional.
+          sudo update-alternatives --set nc /usr/bin/nc.openbsd || true
 
       - name: set-up ssh
         run: |
           sudo apt-get install -y openssh-server
+          echo 'AllowTcpForwarding yes' | sudo tee /etc/ssh/sshd_config.d/99-librouteros.conf
           sudo systemctl enable ssh
           sudo systemctl start ssh
           mkdir -p -m 700 $HOME/.ssh
@@ -127,7 +128,7 @@ jobs:
         run: uv sync --all-extras --dev
 
       - name: Integration tests
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: >
           uv run pytest tests/integration
           -n auto

@@ -12,6 +12,7 @@ Relays:
 
 import shutil
 import socket
+import ssl
 import subprocess
 from collections.abc import Callable
 from functools import lru_cache
@@ -21,6 +22,14 @@ import pytest
 from librouteros import async_connect, connect
 
 RelayCommand = Callable[[str, int], list[str]]
+
+
+def _tls_context() -> ssl.SSLContext:
+    """Accept the self-signed certificate provisioned on the device."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
 
 
 def _nc_close_flag() -> tuple[str, str]:
@@ -42,26 +51,38 @@ def _ssh_ready() -> bool:
     ssh = shutil.which("ssh")
     if ssh is None:
         return False
+    base = [
+        ssh,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "ConnectTimeout=5",
+    ]
     try:
         result = subprocess.run(
-            [
-                ssh,
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                "ConnectTimeout=5",
-                "localhost",
-                "true",
-            ],
+            [*base, "localhost", "true"],
             check=False,
             capture_output=True,
             timeout=15,
         )
     except subprocess.TimeoutExpired:
         return False
-    return result.returncode == 0
+    if result.returncode != 0:
+        return False
+    # Login is not enough: the relay also needs direct-tcpip forwarding.
+    try:
+        forward = subprocess.run(
+            [*base, "-W", "localhost:22", "localhost"],
+            check=False,
+            capture_output=True,
+            timeout=15,
+            input=b"",
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return forward.returncode == 0
 
 
 @pytest.fixture(params=("nc", "ssh"))
@@ -89,7 +110,7 @@ def relay_command(request) -> RelayCommand:
 def _open_relay(command: RelayCommand, host: str, port: int):
     """Spawn the relay with one socketpair end as stdio, return the other end."""
     parent, child = socket.socketpair()
-    proc = subprocess.Popen(command(host, port), stdin=child, stdout=child, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(command(host, port), stdin=child, stdout=child, stderr=subprocess.PIPE)
     child.close()
     return parent, proc
 
@@ -100,6 +121,19 @@ def _close_relay(sock: socket.socket, proc: subprocess.Popen) -> None:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         proc.terminate()
+
+
+def _add_relay_output(proc: subprocess.Popen, error: BaseException) -> None:
+    """Attach the relay's stderr to the exception for diagnosis."""
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    stderr = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+    if stderr:
+        error.add_note(f"relay stderr:\n{stderr}")
 
 
 def test_connect_with_sock_relay(routeros_vm, relay_command):
@@ -118,6 +152,9 @@ def test_connect_with_sock_relay(routeros_vm, relay_command):
         resource = next(iter(api("/system/resource/print")))
         assert "version" in resource
         assert proc.poll() is None  # relay was alive during the query
+    except Exception as error:
+        _add_relay_output(proc, error)
+        raise
     finally:
         if api is not None:
             api.close()
@@ -141,6 +178,67 @@ async def test_async_connect_with_sock_relay(routeros_vm, relay_command):
         resource = await anext(api("/system/resource/print"))
         assert "version" in resource
         assert proc.poll() is None  # relay was alive during the query
+    except Exception as error:
+        _add_relay_output(proc, error)
+        raise
+    finally:
+        if api is not None:
+            await api.close()
+        _close_relay(sock, proc)
+
+
+@pytest.mark.requires_ros(7)
+def test_connect_with_sock_relay_tls(routeros_vm, relay_command, routeros_ssl_port, routeros_api_ssl_certificate):
+    """TLS negotiated end-to-end through a relay-provided socket."""
+    params = routeros_vm("sync")
+    sock, proc = _open_relay(relay_command, params["host"], routeros_ssl_port)
+    api = None
+    try:
+        api = connect(
+            host=params["host"],
+            username=params["username"],
+            password=params["password"],
+            login_method=params["login_method"],
+            timeout=params["timeout"],
+            ssl_wrapper=_tls_context().wrap_socket,
+            sock=sock,
+        )
+        resource = next(iter(api("/system/resource/print")))
+        assert "version" in resource
+        assert proc.poll() is None  # relay was alive during the query
+    except Exception as error:
+        _add_relay_output(proc, error)
+        raise
+    finally:
+        if api is not None:
+            api.close()
+        _close_relay(sock, proc)
+
+
+@pytest.mark.asyncio
+@pytest.mark.requires_ros(7)
+async def test_async_connect_with_sock_relay_tls(
+    routeros_vm, relay_command, routeros_ssl_port, routeros_api_ssl_certificate
+):
+    params = routeros_vm("async")
+    sock, proc = _open_relay(relay_command, params["host"], routeros_ssl_port)
+    api = None
+    try:
+        api = await async_connect(
+            host=params["host"],
+            username=params["username"],
+            password=params["password"],
+            login_method=params["login_method"],
+            timeout=params["timeout"],
+            ssl_wrapper=_tls_context(),
+            sock=sock,
+        )
+        resource = await anext(api("/system/resource/print"))
+        assert "version" in resource
+        assert proc.poll() is None  # relay was alive during the query
+    except Exception as error:
+        _add_relay_output(proc, error)
+        raise
     finally:
         if api is not None:
             await api.close()

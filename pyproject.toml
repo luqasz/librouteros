@@ -53,6 +53,9 @@ docstring-code-line-length = 80
 addopts = "-ra"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
+markers = [
+    "requires_ros: minimum RouterOS major version required by the test",
+]
 
 [tool.ruff.lint]
 extend-select = [

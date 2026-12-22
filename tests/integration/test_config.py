@@ -6,6 +6,7 @@ from librouteros.query import Key
 
 # The config-management engine targets RouterOS 7.x. Some primitives used here
 # (notably /import dry-run) only exist on 7.16+, so skip on older devices.
+pytestmark = pytest.mark.requires_ros(7)
 
 _NAME = Key("name")
 _ID = Key(".id")
