@@ -14,6 +14,10 @@ import pytest
 
 from librouteros import connect
 
+# TLS is only tested on RouterOS 7.x: RouterOS 6 has no certificate templates
+# and its TLS implementation predates TLS 1.2. Skip before the VM boots.
+pytestmark = pytest.mark.requires_ros(7)
+
 
 def test_connect_tls(routeros_api_ssl_sync):
     resource = next(iter(routeros_api_ssl_sync("/system/resource/print")))
