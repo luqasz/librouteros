@@ -155,6 +155,120 @@ def test_crate_transport_does_not_call_ssl_wrapper(connection_mock):
     assert transport.sock == connection_mock.return_value
 
 
+@patch("librouteros.create_connection")
+def test_create_transport_uses_provided_sock(connection_mock):
+    provided = Mock(name="provided-sock")
+    transport = create_transport(
+        host="127.0.0.1",
+        port=234,
+        saddr="1.1.1.1",
+        timeout=20,
+        sock=provided,
+    )
+    connection_mock.assert_not_called()
+    provided.settimeout.assert_called_once_with(20)
+    assert transport.sock == provided
+
+
+def test_create_transport_applies_timeout_to_provided_sock():
+    parent, child = socket.socketpair()
+    transport = create_transport(
+        host="127.0.0.1",
+        port=234,
+        saddr="1.1.1.1",
+        timeout=7.5,
+        sock=child,
+    )
+    try:
+        assert transport.sock.gettimeout() == 7.5
+    finally:
+        transport.close()
+        parent.close()
+
+
+def test_create_transport_wraps_provided_sock_with_ssl():
+    ssl_wrapper = Mock(name="ssl-wrapper")
+    provided = Mock(name="provided-sock")
+    transport = create_transport(
+        host="127.0.0.1",
+        port=234,
+        saddr="1.1.1.1",
+        timeout=20,
+        ssl_wrapper=ssl_wrapper,
+        sock=provided,
+    )
+    ssl_wrapper.assert_called_once_with(provided)
+    assert transport.sock == ssl_wrapper.return_value
+
+
+@pytest.mark.asyncio
+@patch("librouteros.asyncio.open_connection")
+async def test_async_create_transport_uses_provided_sock(conn_mock):
+    conn_mock.return_value = (Mock(), Mock())
+    provided = Mock(name="provided-sock")
+    await async_create_transport(
+        host="127.0.0.1",
+        port=234,
+        saddr="1.1.1.1",
+        timeout=20,
+        sock=provided,
+    )
+    provided.setblocking.assert_called_once_with(False)
+    assert conn_mock.call_args == call(
+        sock=provided,
+        ssl=None,
+        server_hostname=None,
+    )
+
+
+@pytest.mark.asyncio
+@patch("librouteros.asyncio.open_connection")
+async def test_async_create_transport_provided_sock_passes_ssl(conn_mock):
+    conn_mock.return_value = (Mock(), Mock())
+    provided = Mock(name="provided-sock")
+    ssl_wrapper = Mock(name="ssl-context")
+    await async_create_transport(
+        host="127.0.0.1",
+        port=234,
+        saddr="1.1.1.1",
+        timeout=20,
+        ssl_wrapper=ssl_wrapper,
+        sock=provided,
+    )
+    assert conn_mock.call_args == call(
+        sock=provided,
+        ssl=ssl_wrapper,
+        server_hostname="127.0.0.1",
+    )
+
+
+@patch("librouteros.create_transport")
+def test_connect_passes_sock_to_create_transport(transport_mock):
+    provided = Mock(name="provided-sock")
+    connect(
+        host="127.0.0.1",
+        username="admin",
+        password="",
+        login_method=Mock(name="ok"),
+        sock=provided,
+    )
+    assert transport_mock.call_args.kwargs["sock"] == provided
+
+
+@pytest.mark.asyncio
+@patch("librouteros.async_create_transport")
+async def test_async_connect_passes_sock_to_async_create_transport(transport_mock):
+    provided = Mock(name="provided-sock")
+    await async_connect(
+        host="127.0.0.1",
+        username="admin",
+        password="",
+        login_method=AsyncMock(name="ok"),
+        sock=provided,
+    )
+    assert transport_mock.call_args.kwargs["sock"] == provided
+
+
 @patch("librouteros.create_transport")
 def test_connect_raises_when_failed_login(transport_mock):
     failed = Mock(name="failed", side_effect=TrapError(message="failed to login"))

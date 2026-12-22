@@ -12,6 +12,7 @@ Relays:
 
 import shutil
 import socket
+import ssl
 import subprocess
 from collections.abc import Callable
 from functools import lru_cache
@@ -21,6 +22,14 @@ import pytest
 from librouteros import async_connect, connect
 
 RelayCommand = Callable[[str, int], list[str]]
+
+
+def _tls_context() -> ssl.SSLContext:
+    """Accept the self-signed certificate provisioned on the device."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
 
 
 def _nc_close_flag() -> tuple[str, str]:
@@ -136,6 +145,56 @@ async def test_async_connect_with_sock_relay(routeros_vm, relay_command):
             password=params["password"],
             login_method=params["login_method"],
             timeout=params["timeout"],
+            sock=sock,
+        )
+        resource = await anext(api("/system/resource/print"))
+        assert "version" in resource
+        assert proc.poll() is None  # relay was alive during the query
+    finally:
+        if api is not None:
+            await api.close()
+        _close_relay(sock, proc)
+
+
+def test_connect_with_sock_relay_tls(routeros_vm, relay_command, routeros_ssl_port, routeros_api_ssl_certificate):
+    """TLS negotiated end-to-end through a relay-provided socket."""
+    params = routeros_vm("sync")
+    sock, proc = _open_relay(relay_command, params["host"], routeros_ssl_port)
+    api = None
+    try:
+        api = connect(
+            host=params["host"],
+            username=params["username"],
+            password=params["password"],
+            login_method=params["login_method"],
+            timeout=params["timeout"],
+            ssl_wrapper=_tls_context().wrap_socket,
+            sock=sock,
+        )
+        resource = next(iter(api("/system/resource/print")))
+        assert "version" in resource
+        assert proc.poll() is None  # relay was alive during the query
+    finally:
+        if api is not None:
+            api.close()
+        _close_relay(sock, proc)
+
+
+@pytest.mark.asyncio
+async def test_async_connect_with_sock_relay_tls(
+    routeros_vm, relay_command, routeros_ssl_port, routeros_api_ssl_certificate
+):
+    params = routeros_vm("async")
+    sock, proc = _open_relay(relay_command, params["host"], routeros_ssl_port)
+    api = None
+    try:
+        api = await async_connect(
+            host=params["host"],
+            username=params["username"],
+            password=params["password"],
+            login_method=params["login_method"],
+            timeout=params["timeout"],
+            ssl_wrapper=_tls_context(),
             sock=sock,
         )
         resource = await anext(api("/system/resource/print"))

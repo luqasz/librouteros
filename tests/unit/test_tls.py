@@ -360,3 +360,146 @@ async def test_async_connect_tls_login_and_query(client_ctx, tls_api_server_asyn
         assert resource["version"] == "7.0.0"
     finally:
         await api.close()
+
+
+def test_create_transport_tls_roundtrip_with_sock(client_ctx, tls_echo_server):
+    sock = socket.create_connection(("127.0.0.1", tls_echo_server), timeout=5)
+    transport = create_transport(
+        host="127.0.0.1",
+        port=tls_echo_server,
+        saddr=None,
+        timeout=5,
+        ssl_wrapper=partial(client_ctx.wrap_socket, server_hostname="127.0.0.1"),
+        sock=sock,
+    )
+    try:
+        transport.sock.sendall(b"ping")
+        assert transport.sock.recv(100) == b"echo:ping"
+    finally:
+        transport.close()
+
+
+def test_create_transport_tls_hostname_mismatch_with_sock(client_ctx, tls_echo_server):
+    sock = socket.create_connection(("127.0.0.1", tls_echo_server), timeout=5)
+    try:
+        with pytest.raises(ssl.SSLCertVerificationError):
+            create_transport(
+                host="127.0.0.1",
+                port=tls_echo_server,
+                saddr=None,
+                timeout=5,
+                ssl_wrapper=partial(client_ctx.wrap_socket, server_hostname="127.0.0.2"),
+                sock=sock,
+            )
+    finally:
+        sock.close()
+
+
+def test_create_transport_tls_handshake_timeout_with_sock(client_ctx, stalling_server):
+    sock = socket.create_connection(("127.0.0.1", stalling_server), timeout=5)
+    start = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            create_transport(
+                host="127.0.0.1",
+                port=stalling_server,
+                saddr=None,
+                timeout=1,
+                ssl_wrapper=partial(client_ctx.wrap_socket, server_hostname="127.0.0.1"),
+                sock=sock,
+            )
+        assert time.monotonic() - start < 5
+    finally:
+        sock.close()
+
+
+@pytest.mark.asyncio
+async def test_async_create_transport_tls_roundtrip_with_sock(client_ctx, tls_echo_server_async):
+    sock = socket.create_connection(("127.0.0.1", tls_echo_server_async), timeout=5)
+    transport = await async_create_transport(
+        host="127.0.0.1",
+        port=tls_echo_server_async,
+        saddr=None,
+        timeout=5,
+        ssl_wrapper=client_ctx,
+        sock=sock,
+    )
+    try:
+        transport.writer.write(b"ping")
+        await transport.writer.drain()
+        assert await transport.reader.read(100) == b"echo:ping"
+    finally:
+        await transport.close()
+
+
+@pytest.mark.asyncio
+async def test_async_create_transport_tls_hostname_mismatch_with_sock(client_ctx, tls_echo_server_async):
+    sock = socket.create_connection(("127.0.0.1", tls_echo_server_async), timeout=5)
+    try:
+        with pytest.raises(ssl.SSLCertVerificationError):
+            await async_create_transport(
+                host="127.0.0.2",  # forwarded as server_hostname; not in the certificate SAN
+                port=tls_echo_server_async,
+                saddr=None,
+                timeout=5,
+                ssl_wrapper=client_ctx,
+                sock=sock,
+            )
+    finally:
+        sock.close()
+
+
+@pytest.mark.asyncio
+async def test_async_create_transport_tls_handshake_timeout_with_sock(client_ctx, stalling_server):
+    sock = socket.create_connection(("127.0.0.1", stalling_server), timeout=5)
+    start = time.monotonic()
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await async_create_transport(
+                host="127.0.0.1",
+                port=stalling_server,
+                saddr=None,
+                timeout=1,
+                ssl_wrapper=client_ctx,
+                sock=sock,
+            )
+        assert time.monotonic() - start < 5
+    finally:
+        sock.close()
+
+
+def test_connect_tls_with_sock_login_and_query(client_ctx, tls_api_server):
+    sock = socket.create_connection(("127.0.0.1", tls_api_server), timeout=5)
+    api = connect(
+        host="127.0.0.1",
+        port=tls_api_server,
+        username="admin",
+        password="secret",  # noqa: S106
+        timeout=5,
+        ssl_wrapper=partial(client_ctx.wrap_socket, server_hostname="127.0.0.1"),
+        sock=sock,
+    )
+    try:
+        resource = next(iter(api("/system/resource/print")))
+        assert resource["version"] == "7.0.0"
+    finally:
+        api.close()
+
+
+@pytest.mark.asyncio
+async def test_async_connect_tls_with_sock_login_and_query(client_ctx, tls_api_server_async):
+    sock = socket.create_connection(("127.0.0.1", tls_api_server_async), timeout=5)
+    api = await async_connect(
+        host="127.0.0.1",
+        port=tls_api_server_async,
+        username="admin",
+        password="secret",  # noqa: S106
+        timeout=5,
+        ssl_wrapper=client_ctx,
+        sock=sock,
+    )
+    try:
+        resource = await anext(api("/system/resource/print"))
+        assert resource["version"] == "7.0.0"
+    finally:
+        await api.close()
